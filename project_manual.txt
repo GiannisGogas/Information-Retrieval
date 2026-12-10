@@ -6,7 +6,7 @@
 1. ΕΚΚΙΝΗΣΗ ELASTICSEARCH (Τερματικό 1 - Μένει ανοιχτό)
 --------------------------------------------------------------------
 cd "C:\Users\giann\Desktop\elasticsearch-9.5.7-windows-x86_64\elasticsearch-9.5.7"
-.\bin\elasticsearch.bat
+.\bin\elasticsearch.bat  (για δική μας χρήση και διευκόλυνση, χρησιμοποείται κανονικά το path που είναι κατεβασμένη η elasticsearch)
 
 * Περίμενε λίγα δευτερόλεπτα μέχρι να σταθεροποιηθούν τα logs (θύρα 9200).
 
