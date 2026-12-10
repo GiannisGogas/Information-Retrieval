@@ -1,0 +1,4 @@
+elasticsearch>=8.0.0,<10.0.0
+nltk>=3.8
+numpy>=1.24
+scikit-learn>=1.3
