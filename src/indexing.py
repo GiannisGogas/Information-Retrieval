@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from elasticsearch import Elasticsearch, helpers
 from preprocessing import preprocess_text
+from elasticsearch.helpers import BulkIndexError
 
 ES_URL = "http://localhost:9200"
 DOCS_INDEX = "cf_documents"
