@@ -3,8 +3,8 @@ import os
 import re
 from collections import defaultdict
 from elasticsearch import Elasticsearch, helpers
-from preprocessing import preprocess_text
 from elasticsearch.helpers import BulkIndexError
+from preprocessing import preprocess_text
 
 ES_URL = "http://localhost:9200"
 DOCS_INDEX = "cf_documents"
@@ -27,18 +27,18 @@ def parse_cf_documents(data_dir: str) -> list[dict]:
                 continue
 
             doc_id = rn_match.group(1).strip()
-            fields = {}
-            current_tag = None
+            fields: dict[str, str] = {}
+            current_tag: str | None = None
 
             for line in rec.split("\n"):
                 if (
                     len(line) >= 2
                     and line[:2].isupper()
-                    and (len(line) == 2 or line[2] == " ")
+                    and (len(line) == 2 or line[2] in (" ", "\t"))
                 ):
                     current_tag = line[:2]
-                    fields[current_tag] = line[3:].strip()
-                elif current_tag and line.startswith("   "):
+                    fields[current_tag] = line[2:].strip()
+                elif current_tag and (line.startswith("   ") or line.startswith("\t")):
                     fields[current_tag] += " " + line.strip()
 
             title = fields.get("TI", "")
@@ -71,29 +71,36 @@ def index_documents(es: Elasticsearch, documents: list[dict]):
     actions = [
         {
             "_index": DOCS_INDEX,
-            "_id": doc["doc_id"],
-            "_source": doc,
+            "_id": str(doc["doc_id"]),
+            "_source": {
+                **doc,
+                "doc_id": str(doc["doc_id"]),
+            },
         }
         for doc in documents
     ]
-    helpers.bulk(es, actions)
+    try:
+        helpers.bulk(es, actions, chunk_size=500, request_timeout=60)
+    except BulkIndexError as exc:
+        print(f"Σφάλμα bulk στο '{DOCS_INDEX}': {len(exc.errors)} εγγραφές απέτυχαν.")
+        print("Πρώτο σφάλμα:", exc.errors[0])
+        raise
+
     es.indices.refresh(index=DOCS_INDEX)
     print(f"Αποθηκεύτηκαν {len(documents)} έγγραφα στο '{DOCS_INDEX}'.")
 
 
 def build_inverted_index_from_es(es: Elasticsearch):
-    # Ανάκτηση όλων των εγγράφων αποκλειστικά από την Elasticsearch
-    resp = es.search(
+    # Ανάκτηση όλων των εγγράφων αποκλειστικά από την Elasticsearch μέσω scan
+    inverted_index: dict[str, dict[str, int]] = defaultdict(dict)
+    doc_lengths: dict[str, int] = {}
+
+    for hit in helpers.scan(
+        es,
         index=DOCS_INDEX,
-        size=2000,
-        query={"match_all": {}},
-    )
-    hits = resp["hits"]["hits"]
-
-    inverted_index = defaultdict(dict)  # term -> {doc_id: tf}
-    doc_lengths = {}
-
-    for hit in hits:
+        query={"query": {"match_all": {}}},
+        request_timeout=60,
+    ):
         doc = hit["_source"]
         doc_id = str(doc["doc_id"])
         tokens = preprocess_text(doc.get("full_text", ""))
@@ -105,8 +112,6 @@ def build_inverted_index_from_es(es: Elasticsearch):
     total_docs = len(doc_lengths)
     avgdl = sum(doc_lengths.values()) / total_docs if total_docs > 0 else 0.0
 
-    # Απενεργοποίηση dynamic mapping στο postings ώστε τα doc_id να μη δημιουργούν
-    # χιλιάδες fields και να μη χτυπήσει το όριο των 1000 πεδίων ανά index.
     inv_mappings = {
         "properties": {
             "term": {"type": "keyword"},
@@ -119,7 +124,6 @@ def build_inverted_index_from_es(es: Elasticsearch):
     inv_actions = []
     skipped_terms = 0
     for term, postings in inverted_index.items():
-        # Η Elasticsearch έχει όριο 512 bytes στο _id
         if len(term.encode("utf-8")) > 512:
             skipped_terms += 1
             continue
@@ -136,7 +140,7 @@ def build_inverted_index_from_es(es: Elasticsearch):
         )
 
     try:
-        helpers.bulk(es, inv_actions)
+        helpers.bulk(es, inv_actions, chunk_size=1000, request_timeout=120)
     except BulkIndexError as exc:
         print(f"Σφάλμα bulk στο '{INV_INDEX}': {len(exc.errors)} εγγραφές απέτυχαν.")
         print("Πρώτο σφάλμα:", exc.errors[0])
@@ -175,7 +179,9 @@ def build_inverted_index_from_es(es: Elasticsearch):
 if __name__ == "__main__":
     es_client = Elasticsearch(ES_URL)
     if not es_client.ping():
-        raise RuntimeError("Δεν είναι δυνατή η σύνδεση στην Elasticsearch στο http://localhost:9200")
+        raise RuntimeError(
+            "Δεν είναι δυνατή η σύνδεση στην Elasticsearch στο http://localhost:9200"
+        )
 
     docs = parse_cf_documents("data")
     print(f"Διαβάστηκαν {len(docs)} έγγραφα από τα αρχεία.")
